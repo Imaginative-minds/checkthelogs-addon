@@ -1,0 +1,9 @@
+## Interface: 16001, 11508, 11509, 20504, 110207
+## Title: |cfff2b84bCheckTheLogs|r
+## Notes: Start, name, and sync live combat logs to CheckTheLogs from in-game (/ctl)
+## Author: CheckTheLogs
+## Version: 0.5.0
+## SavedVariables: CheckTheLogsDB
+
+CheckTheLogsAuth.lua
+CheckTheLogs.lua

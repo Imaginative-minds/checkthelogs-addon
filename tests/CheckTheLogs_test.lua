@@ -1,0 +1,309 @@
+-- Behavioral tests for addon/CheckTheLogs/CheckTheLogs.lua (runs under LuaJIT / Lua 5.1).
+
+local frames = {}
+local namedFrames = {}
+local eventFrame = nil
+local combatLogging = false
+local reloadCount = 0
+local envState = {
+    inInstance = false,
+    instanceType = "none",
+    instanceName = "",
+    instanceID = 0,
+    realZone = "Stormwind City",
+}
+
+UIParent = { _name = "UIParent" }
+UISpecialFrames = {}
+SlashCmdList = {}
+DEFAULT_CHAT_FRAME = { AddMessage = function() end }
+GameTooltip = {
+    SetOwner = function() end,
+    AddLine = function() end,
+    Show = function() end,
+    Hide = function() end,
+}
+
+function tinsert(t, v) table.insert(t, v) end
+function time() return 1766800000 end
+function GetTime() return 100 end
+function UnitName() return "Tester" end
+function UnitGUID() return "Player-1-0001" end
+function GetRealmName() return "TestRealm" end
+function InCombatLockdown() return false end
+function IsInInstance() return envState.inInstance, envState.instanceType end
+function GetInstanceInfo()
+    return envState.instanceName, envState.instanceType, 1, "Normal", 5, 0, false, envState.instanceID
+end
+function GetRealZoneText() return envState.realZone end
+function GetZoneText() return envState.realZone end
+function LoggingCombat(val)
+    if val ~= nil then combatLogging = val and true or false end
+    return combatLogging
+end
+function ReloadUI() reloadCount = reloadCount + 1 end
+function SetCVar() end
+
+local function newAnimGroup(owner)
+    local ag = {
+        _owner = owner,
+        _playing = false,
+        _playCount = 0,
+        _stopCount = 0,
+        _anims = {},
+        _scripts = {},
+    }
+    function ag:SetLooping(v) self._looping = v end
+    function ag:SetToFinalAlpha(v) self._toFinalAlpha = v end
+    function ag:CreateAnimation(kind)
+        local a = { _kind = kind }
+        function a:SetOrder(v) self._order = v end
+        function a:SetFromAlpha(v) self._fromAlpha = v end
+        function a:SetToAlpha(v) self._toAlpha = v end
+        function a:SetDuration(v) self._duration = v end
+        function a:SetSmoothing(v) self._smoothing = v end
+        function a:SetStartDelay(v) self._startDelay = v end
+        function a:SetOffset(x, y) self._ox, self._oy = x, y end
+        table.insert(self._anims, a)
+        return a
+    end
+    function ag:SetScript(name, fn) self._scripts[name] = fn end
+    function ag:IsPlaying() return self._playing end
+    function ag:Play()
+        self._playing = true
+        self._playCount = self._playCount + 1
+    end
+    function ag:Stop()
+        if not self._playing then return end
+        self._playing = false
+        self._stopCount = self._stopCount + 1
+        if self._scripts.OnStop then self._scripts.OnStop(self) end
+    end
+    function ag:Finish()
+        if not self._playing then return end
+        self._playing = false
+        if self._scripts.OnFinished then self._scripts.OnFinished(self) end
+    end
+    return ag
+end
+
+local function newRegion(kind)
+    local r = {
+        _kind = kind,
+        _shown = true,
+        _alpha = 1,
+        _text = "",
+        _points = {},
+        _scripts = {},
+    }
+    function r:SetPoint(p, rel, rp, x, y)
+        if type(rel) == "number" then
+            x, y, rel, rp = rel, rp, nil, p
+        end
+        self._points[1] = { p, rel or UIParent, rp or p, x or 0, y or 0 }
+    end
+    function r:GetPoint(idx)
+        local pt = self._points[idx or 1]
+        if not pt then return nil end
+        return pt[1], pt[2], pt[3], pt[4], pt[5]
+    end
+    function r:ClearAllPoints() self._points = {} end
+    function r:SetAllPoints() end
+    function r:SetSize(w, h) self._w, self._h = w, h end
+    function r:SetWidth(w) self._w = w end
+    function r:SetHeight(h) self._h = h end
+    function r:SetAlpha(a) self._alpha = a end
+    function r:GetAlpha() return self._alpha end
+    function r:SetTexture() end
+    function r:SetTexCoord() end
+    function r:SetVertexColor() end
+    function r:SetColorTexture() end
+    function r:SetFont() end
+    function r:SetTextColor() end
+    function r:SetJustifyH() end
+    function r:SetShadowOffset() end
+    function r:SetText(t) self._text = t or "" end
+    function r:GetText() return self._text end
+    function r:GetStringWidth() return #self._text * 6 end
+    function r:Show() self._shown = true end
+    function r:Hide()
+        local wasShown = self._shown
+        self._shown = false
+        if wasShown and self._scripts.OnHide then self._scripts.OnHide(self) end
+    end
+    function r:IsShown() return self._shown end
+    function r:CreateAnimationGroup() return newAnimGroup(self) end
+    function r:SetScript(name, fn) self._scripts[name] = fn end
+    function r:HookScript(name, fn)
+        local prev = self._scripts[name]
+        if prev then
+            self._scripts[name] = function(...) prev(...); fn(...) end
+        else
+            self._scripts[name] = fn
+        end
+    end
+    return r
+end
+
+function CreateFrame(kind, name, parent)
+    local f = newRegion(kind)
+    f._name = name
+    f._parent = parent
+    f._events = {}
+    f._focused = false
+    f._fontStrings = {}
+    f._editBoxes = {}
+    function f:SetFrameStrata() end
+    function f:SetMovable() end
+    function f:EnableMouse() end
+    function f:RegisterForDrag() end
+    function f:RegisterForClicks() end
+    function f:StartMoving() end
+    function f:StopMovingOrSizing() end
+    function f:SetAutoFocus() end
+    function f:SetMaxLetters() end
+    function f:SetFocus()
+        self._focused = true
+        if self._scripts.OnEditFocusGained then self._scripts.OnEditFocusGained(self) end
+    end
+    function f:ClearFocus()
+        self._focused = false
+        if self._scripts.OnEditFocusLost then self._scripts.OnEditFocusLost(self) end
+    end
+    function f:HighlightText() end
+    function f:CreateTexture() return newRegion("Texture") end
+    function f:CreateFontString()
+        local fs = newRegion("FontString")
+        table.insert(self._fontStrings, fs)
+        return fs
+    end
+    function f:RegisterEvent(ev)
+        self._events[ev] = true
+        eventFrame = self
+    end
+    if kind == "EditBox" and parent then
+        table.insert(parent._editBoxes, f)
+    end
+    table.insert(frames, f)
+    if name then namedFrames[name] = f end
+    return f
+end
+
+local function fireEvent(ev, ...)
+    assert(eventFrame and eventFrame._events[ev], "event not registered: " .. ev)
+    eventFrame._scripts.OnEvent(eventFrame, ev, ...)
+end
+
+local function assertEq(got, want, label)
+    if got ~= want then
+        error(string.format("%s: got %q, want %q", label, tostring(got), tostring(want)), 2)
+    end
+end
+
+-- Load addon auth + main file.
+CheckTheLogsAuth = { connected = true, account = "tester" }
+local chunk, err = loadfile("CheckTheLogs/CheckTheLogs.lua")
+assert(chunk, err)
+chunk("CheckTheLogs")
+
+fireEvent("ADDON_LOADED", "CheckTheLogs")
+local pill = assert(namedFrames["CheckTheLogsPill"], "pill frame created")
+local dialog = assert(namedFrames["CheckTheLogsFrame"], "main dialog created")
+local pillText = pill._fontStrings[1]
+
+-- Find the report name EditBox (the one whose parent wrap is inside loggerBody, 2nd EditBox created).
+local editBoxes = {}
+for _, f in ipairs(frames) do
+    if f._kind == "EditBox" then table.insert(editBoxes, f) end
+end
+local nameEdit = assert(editBoxes[2], "report name EditBox")
+
+-- 1. Open world login: both pill and dialog remain hidden.
+assertEq(pill:IsShown(), false, "pill hidden on ADDON_LOADED")
+assertEq(dialog:IsShown(), false, "dialog hidden on ADDON_LOADED")
+fireEvent("PLAYER_ENTERING_WORLD", true, false)
+assertEq(pill:IsShown(), false, "pill stays hidden in open world")
+assertEq(dialog:IsShown(), false, "dialog stays hidden in open world")
+
+-- 2. PvP / Arena instances stay hidden too.
+envState = { inInstance = true, instanceType = "pvp", instanceName = "Warsong Gulch", instanceID = 489, realZone = "Warsong Gulch" }
+fireEvent("PLAYER_ENTERING_WORLD", false, false)
+assertEq(pill:IsShown(), false, "pill hidden in BG")
+assertEq(dialog:IsShown(), false, "dialog hidden in BG")
+
+-- 3. Entering a 5-man dungeon animates in pill + dialog, names both after the instance, without stealing focus.
+envState = { inInstance = true, instanceType = "party", instanceName = "Dire Maul", instanceID = 429, realZone = "Dire Maul" }
+fireEvent("PLAYER_ENTERING_WORLD", false, false)
+assertEq(pill:IsShown(), true, "pill shown on dungeon entry")
+assertEq(dialog:IsShown(), true, "dialog presented on dungeon entry")
+assertEq(pill._slideAnim._playCount, 1, "pill animated in once")
+assertEq(dialog._slideAnim._playCount, 1, "dialog animated in once")
+assertEq(pillText:GetText(), "Dire Maul", "idle pill reflects instance name")
+assertEq(nameEdit:GetText(), "Dire Maul", "report name reflects instance name without timestamp")
+assertEq(nameEdit._focused, false, "auto-present does not steal keyboard focus")
+
+-- Finishing slide-in restores exact resting anchors and alpha 1.
+local _, _, _, _, pillOffsetY = pill:GetPoint(1)
+assertEq(pillOffsetY, 0, "pill shifted +18 from -18 during slide-in")
+pill._slideAnim:Finish()
+local _, _, _, _, pillRestY = pill:GetPoint(1)
+assertEq(pillRestY, -18, "pill anchor restored after slide-in")
+assertEq(pill:GetAlpha(), 1, "pill alpha restored")
+
+-- Dismissing dialog mid-animation stops slide-in and restores resting anchor (no drift).
+dialog:Hide()
+local _, _, _, _, dialogRestY = dialog:GetPoint(1)
+assertEq(dialogRestY, 0, "dialog anchor restored on mid-animation Hide")
+assertEq(dialog:GetAlpha(), 1, "dialog alpha restored on mid-animation Hide")
+
+-- 4. Duplicate ZONE_CHANGED_NEW_AREA inside same instance does NOT re-animate or re-pop closed dialog.
+fireEvent("ZONE_CHANGED_NEW_AREA")
+assertEq(pill._slideAnim._playCount, 1, "no duplicate pill animation on ZONE_CHANGED_NEW_AREA")
+assertEq(dialog:IsShown(), false, "closed dialog stays closed in same instance")
+
+-- 5. /reload inside instance shows pill without popping dialog.
+fireEvent("PLAYER_ENTERING_WORLD", false, true)
+assertEq(pill:IsShown(), true, "pill shown after /reload in instance")
+assertEq(dialog:IsShown(), false, "dialog does not pop on /reload")
+assertEq(pill._slideAnim._playCount, 1, "reload does not re-trigger entrance animation")
+
+-- 6. Start live logging in Dire Maul, then move directly to Molten Core: name updates to Molten Core & pill re-animates.
+SlashCmdList["CHECKTHELOGS"]("quick")
+assertEq(LoggingCombat(), true, "quick start enabled combat logging")
+assertEq(pillText:GetText(), "|cff56d364LIVE|r  Dire Maul", "live pill shows Dire Maul")
+
+envState = { inInstance = true, instanceType = "raid", instanceName = "Molten Core", instanceID = 409, realZone = "Molten Core" }
+fireEvent("PLAYER_ENTERING_WORLD", false, false)
+assertEq(pill._slideAnim._playCount, 2, "pill animates in when entering a different instance")
+assertEq(dialog:IsShown(), false, "dialog skips auto-pop when already live logging")
+assertEq(pillText:GetText(), "|cff56d364LIVE|r  Molten Core", "live pill updates to new instance name")
+assertEq(CheckTheLogsDB.session.title, "Molten Core", "session title updates to new instance")
+assertEq(nameEdit:GetText(), "Molten Core", "report name input updates to new instance")
+pill._slideAnim:Finish()
+
+-- 7. Leaving instance to open world hides both pill and dialog.
+SlashCmdList["CHECKTHELOGS"]("")
+assertEq(dialog:IsShown(), true, "/ctl opens dialog")
+envState = { inInstance = false, instanceType = "none", instanceName = "", instanceID = 0, realZone = "Searing Gorge" }
+fireEvent("PLAYER_ENTERING_WORLD", false, false)
+assertEq(pill:IsShown(), false, "pill hides when returning to open world")
+assertEq(dialog:IsShown(), false, "dialog hides when returning to open world")
+
+-- 8. Manual /ctl still works in open world while pill stays hidden.
+SlashCmdList["CHECKTHELOGS"]("")
+assertEq(dialog:IsShown(), true, "manual /ctl works in open world")
+assertEq(pill:IsShown(), false, "pill stays hidden in open world after /ctl")
+dialog:Hide()
+
+-- 9. Auto-log on instance entry starts logging, animates pill with LIVE <Instance>, and does not pop dialog.
+LoggingCombat(false)
+CheckTheLogsDB.autoLogInstances = true
+envState = { inInstance = true, instanceType = "raid", instanceName = "Karazhan", instanceID = 532, realZone = "Karazhan" }
+fireEvent("PLAYER_ENTERING_WORLD", false, false)
+assertEq(LoggingCombat(), true, "auto-log started combat logging on Karazhan entry")
+assertEq(pill:IsShown(), true, "pill shown in Karazhan")
+assertEq(pill._slideAnim._playCount, 3, "pill animated in on Karazhan entry")
+assertEq(dialog:IsShown(), false, "dialog skipped when auto-log started logging")
+assertEq(pillText:GetText(), "|cff56d364LIVE|r  Karazhan", "pill shows LIVE Karazhan")
+
+print("OK: all CheckTheLogs addon instance tests passed")
