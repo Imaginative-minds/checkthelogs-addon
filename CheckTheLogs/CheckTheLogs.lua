@@ -143,6 +143,12 @@ end
 local function ensureDB()
     if type(CheckTheLogsDB) ~= "table" then CheckTheLogsDB = {} end
     if type(CheckTheLogsDB.visibility) ~= "string" then CheckTheLogsDB.visibility = "private" end
+    if type(CheckTheLogsAuth) == "table" and type(CheckTheLogsAuth.autoLog) == "boolean" then
+        if CheckTheLogsDB.desktopAutoLogApplied ~= CheckTheLogsAuth.autoLog then
+            CheckTheLogsDB.autoLogInstances = CheckTheLogsAuth.autoLog
+            CheckTheLogsDB.desktopAutoLogApplied = CheckTheLogsAuth.autoLog
+        end
+    end
     if CheckTheLogsDB.autoLogInstances == nil then CheckTheLogsDB.autoLogInstances = false end
     if type(CheckTheLogsDB.baseUrl) ~= "string" or CheckTheLogsDB.baseUrl == "" then
         CheckTheLogsDB.baseUrl = DEFAULT_BASE_URL
@@ -1455,16 +1461,16 @@ local function updateInstancePresence(isEnteringWorld, isReloadingUi)
         lastInstanceName = instName
     end
 
-    if isEnteringWorld and not resumed and isConnected() and CheckTheLogsDB.autoLogInstances then
-        if not (LoggingCombat and LoggingCombat()) then
-            startSession(instName ~= "" and instName or defaultTitle(), CheckTheLogsDB.visibility, false)
-        end
-    end
-
     local instanceKey = (instID and instID ~= 0) and tostring(instID) or instName
     local enteredInstance = (not lastInInstance) or (instanceKey ~= "" and lastInstanceKey ~= nil and instanceKey ~= lastInstanceKey)
     lastInInstance = true
     if instanceKey ~= "" then lastInstanceKey = instanceKey end
+
+    if (isEnteringWorld or enteredInstance) and not resumed and isConnected() and CheckTheLogsDB.autoLogInstances then
+        if not (LoggingCombat and LoggingCombat()) then
+            startSession(instName ~= "" and instName or defaultTitle(), CheckTheLogsDB.visibility, false)
+        end
+    end
 
     refreshUI()
 
