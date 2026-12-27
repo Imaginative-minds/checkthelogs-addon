@@ -306,4 +306,17 @@ assertEq(pill._slideAnim._playCount, 3, "pill animated in on Karazhan entry")
 assertEq(dialog:IsShown(), false, "dialog skipped when auto-log started logging")
 assertEq(pillText:GetText(), "|cff56d364LIVE|r  Karazhan", "pill shows LIVE Karazhan")
 
+-- 10. Desktop CheckTheLogsAuth.autoLog = true syncs autoLogInstances and enables LoggingCombat on ZONE_CHANGED_NEW_AREA.
+LoggingCombat(false)
+CheckTheLogsDB.autoLogInstances = false
+CheckTheLogsDB.desktopAutoLogApplied = false
+CheckTheLogsAuth.autoLog = true
+envState = { inInstance = false, instanceType = "none", instanceName = "", instanceID = 0, realZone = "Deadwind Pass" }
+fireEvent("ZONE_CHANGED_NEW_AREA")
+envState = { inInstance = true, instanceType = "raid", instanceName = "Blackwing Lair", instanceID = 469, realZone = "Blackwing Lair" }
+fireEvent("ZONE_CHANGED_NEW_AREA")
+assertEq(CheckTheLogsDB.autoLogInstances, true, "CheckTheLogsAuth.autoLog synced into CheckTheLogsDB")
+assertEq(LoggingCombat(), true, "desktop-synced autoLog started combat logging on ZONE_CHANGED_NEW_AREA")
+assertEq(pillText:GetText(), "|cff56d364LIVE|r  Blackwing Lair", "pill shows LIVE Blackwing Lair")
+
 print("OK: all CheckTheLogs addon instance tests passed")
