@@ -1,7 +1,7 @@
 local ADDON_NAME = ...
 local PREFIX = "|cfff2b84b[CheckTheLogs]|r "
 local MEDIA = "Interface\\AddOns\\CheckTheLogs\\Media\\"
-local DEFAULT_BASE_URL = "https://server-production-471ca36e.up.railway.app/v1/reports/"
+local DEFAULT_BASE_URL = "https://checkthelogs.app/reports/"
 local BASE62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 
 ---------------------------------------------------------------------------
@@ -150,7 +150,9 @@ local function ensureDB()
         end
     end
     if CheckTheLogsDB.autoLogInstances == nil then CheckTheLogsDB.autoLogInstances = false end
-    if type(CheckTheLogsDB.baseUrl) ~= "string" or CheckTheLogsDB.baseUrl == "" then
+    if type(CheckTheLogsDB.baseUrl) ~= "string"
+        or CheckTheLogsDB.baseUrl == ""
+        or CheckTheLogsDB.baseUrl:find("server%-production%-471ca36e%.up%.railway%.app/v1/reports", 1) then
         CheckTheLogsDB.baseUrl = DEFAULT_BASE_URL
     end
     if type(CheckTheLogsDB.session) ~= "table" then CheckTheLogsDB.session = {} end
@@ -751,7 +753,20 @@ local function refreshUI()
     end
 end
 
-local function startSession(title, visibility, withReload)
+local function setAutoLogInstances(on, announce)
+    ensureDB()
+    CheckTheLogsDB.autoLogInstances = on and true or false
+    refreshUI()
+    if announce then
+        if CheckTheLogsDB.autoLogInstances then
+            printMsg("Auto-log when entering instances: |cff56d364ON|r.")
+        else
+            printMsg("Auto-log when entering instances: |cffff9a9cOFF|r.")
+        end
+    end
+end
+
+local function startSession(title, visibility, withReload, isAutoLog)
     ensureDB()
     if not isConnected() then
         printMsg("|cfff2b84bSign in required:|r open " .. authConnectURL() .. " in your browser, then click Reload UI.")
@@ -782,17 +797,21 @@ local function startSession(title, visibility, withReload)
 
     if withReload then
         if InCombatLockdown and InCombatLockdown() then
-            printMsg("|cfff2b84bIn combat — starting immediately without reload.|r")
             CheckTheLogsDB.session.resumeAfterReload = false
             enableCombatLogging()
+            printMsg("|cff56d364Combat logging started|r for \"" .. title .. "\" (in combat — skipped reload).")
             refreshUI()
             return
         end
-        printMsg("Syncing live session \"" .. title .. "\" (" .. visibility .. ") -> " .. url)
+        printMsg("|cff56d364Combat logging started|r — syncing \"" .. title .. "\" (" .. visibility .. ") -> " .. url)
         triggerReload()
     else
         enableCombatLogging()
-        printMsg("Quick-started logging: \"" .. title .. "\" (" .. visibility .. ").")
+        if isAutoLog then
+            printMsg("|cff56d364Combat logging started|r for \"" .. title .. "\" (auto-log). Use /ctl stop to stop or /ctl autolog off to disable.")
+        else
+            printMsg("|cff56d364Combat logging started|r for \"" .. title .. "\" (" .. visibility .. ").")
+        end
         refreshUI()
     end
 end
@@ -1121,7 +1140,7 @@ local function buildUI()
     optLabel:SetText("Auto-log when entering dungeons & raids")
 
     autoToggle = createToggle(optCard, function(on)
-        CheckTheLogsDB.autoLogInstances = on
+        setAutoLogInstances(on, true)
     end)
     autoToggle:SetPoint("RIGHT", optCard, "RIGHT", -12, 0)
 
@@ -1468,7 +1487,7 @@ local function updateInstancePresence(isEnteringWorld, isReloadingUi)
 
     if (isEnteringWorld or enteredInstance) and not resumed and isConnected() and CheckTheLogsDB.autoLogInstances then
         if not (LoggingCombat and LoggingCombat()) then
-            startSession(instName ~= "" and instName or defaultTitle(), CheckTheLogsDB.visibility, false)
+            startSession(instName ~= "" and instName or defaultTitle(), CheckTheLogsDB.visibility, false, true)
         end
     end
 
@@ -1532,6 +1551,17 @@ SlashCmdList["CHECKTHELOGS"] = function(msg)
         startSession(rest, CheckTheLogsDB.visibility, false)
     elseif cmd == "stop" then
         stopSession(false)
+    elseif cmd == "autolog" then
+        local arg = trim(rest):lower()
+        if arg == "on" or arg == "true" or arg == "1" then
+            setAutoLogInstances(true, true)
+        elseif arg == "off" or arg == "false" or arg == "0" then
+            setAutoLogInstances(false, true)
+        else
+            setAutoLogInstances(not CheckTheLogsDB.autoLogInstances, true)
+        end
+    elseif cmd == "help" then
+        printMsg("Commands: /ctl (toggle panel), /ctl start [name], /ctl quick [name], /ctl stop, /ctl autolog [on|off]")
     else
         togglePanel()
     end
