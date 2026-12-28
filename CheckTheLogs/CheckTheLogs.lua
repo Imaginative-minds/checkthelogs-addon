@@ -95,6 +95,11 @@ local function printMsg(msg)
     end
 end
 
+local function printLogMsg(msg)
+    if CheckTheLogsDB and CheckTheLogsDB.announceChat == false then return end
+    printMsg(msg)
+end
+
 local function trim(s)
     if type(s) ~= "string" then return "" end
     return s:match("^%s*(.-)%s*$") or ""
@@ -150,6 +155,7 @@ local function ensureDB()
         end
     end
     if CheckTheLogsDB.autoLogInstances == nil then CheckTheLogsDB.autoLogInstances = false end
+    if CheckTheLogsDB.announceChat == nil then CheckTheLogsDB.announceChat = true end
     if type(CheckTheLogsDB.baseUrl) ~= "string"
         or CheckTheLogsDB.baseUrl == ""
         or CheckTheLogsDB.baseUrl:find("server%-production%-471ca36e%.up%.railway%.app/v1/reports", 1) then
@@ -605,16 +611,57 @@ local loggerBody, authWall, authCmdField
 local urlSection, urlField
 local startSyncBtn, quickStartBtn, stopBtn, newRunBtn
 local segButtons = {}
+local settingsPanel, settingsCategory, settingsAutoToggle, settingsAnnounceToggle, settingsVisHint, settingsConnText
+local settingsVisButtons = {}
 
 local DIALOG_W = 376
 local DIALOG_H_AUTH = 310
 local DIALOG_H_IDLE = 330
 local DIALOG_H_LIVE = 398
 
+local function refreshSettingsUI(connected)
+    if settingsConnText then
+        if connected then
+            local acct = type(CheckTheLogsAuth) == "table" and type(CheckTheLogsAuth.account) == "string" and CheckTheLogsAuth.account or ""
+            settingsConnText:SetText(acct ~= "" and ("Connected as " .. acct) or "Connected to CheckTheLogs Desktop")
+            settingsConnText:SetTextColor(rgb(C.up))
+        else
+            settingsConnText:SetText("Not connected — open CheckTheLogs Desktop to sign in")
+            settingsConnText:SetTextColor(rgb(C.primary))
+        end
+    end
+    if settingsAutoToggle then
+        settingsAutoToggle:SetChecked(CheckTheLogsDB.autoLogInstances and true or false)
+    end
+    if settingsAnnounceToggle then
+        settingsAnnounceToggle:SetChecked(CheckTheLogsDB.announceChat ~= false)
+    end
+    local vis = CheckTheLogsDB.visibility or "private"
+    for _, item in ipairs(settingsVisButtons) do
+        if item.key == vis then
+            item.fill:SetColor(C.raised)
+            item.fill:SetShown(true)
+            item.label:SetTextColor(rgb(C.fg))
+        else
+            item.fill:SetShown(false)
+            item.label:SetTextColor(rgb(C.muted))
+        end
+    end
+    if settingsVisHint then
+        for _, v in ipairs(VISIBILITIES) do
+            if v.key == vis then
+                settingsVisHint:SetText(v.hint)
+                break
+            end
+        end
+    end
+end
+
 local function refreshUI()
     ensureDB()
     local connected = isConnected()
     local inInst, instName = getInstanceState()
+    refreshSettingsUI(connected)
 
     if not connected then
         if pillDot then pillDot:SetVertexColor(rgb(C.primary)) end
@@ -766,6 +813,19 @@ local function setAutoLogInstances(on, announce)
     end
 end
 
+local function setAnnounceChat(on, announce)
+    ensureDB()
+    CheckTheLogsDB.announceChat = on and true or false
+    refreshUI()
+    if announce then
+        if CheckTheLogsDB.announceChat then
+            printMsg("Chat announcements: |cff56d364ON|r.")
+        else
+            printMsg("Chat announcements: |cffff9a9cOFF|r.")
+        end
+    end
+end
+
 local function startSession(title, visibility, withReload, isAutoLog)
     ensureDB()
     if not isConnected() then
@@ -799,18 +859,18 @@ local function startSession(title, visibility, withReload, isAutoLog)
         if InCombatLockdown and InCombatLockdown() then
             CheckTheLogsDB.session.resumeAfterReload = false
             enableCombatLogging()
-            printMsg("|cff56d364Combat logging started|r for \"" .. title .. "\" (in combat — skipped reload).")
+            printLogMsg("|cff56d364Combat logging started|r for \"" .. title .. "\" (in combat — skipped reload).")
             refreshUI()
             return
         end
-        printMsg("|cff56d364Combat logging started|r — syncing \"" .. title .. "\" (" .. visibility .. ") -> " .. url)
+        printLogMsg("|cff56d364Combat logging started|r — syncing \"" .. title .. "\" (" .. visibility .. ") -> " .. url)
         triggerReload()
     else
         enableCombatLogging()
         if isAutoLog then
-            printMsg("|cff56d364Combat logging started|r for \"" .. title .. "\" (auto-log). Use /ctl stop to stop or /ctl autolog off to disable.")
+            printLogMsg("|cff56d364Combat logging started|r for \"" .. title .. "\" (auto-log). Use /ctl settings or /ctl autolog off to change.")
         else
-            printMsg("|cff56d364Combat logging started|r for \"" .. title .. "\" (" .. visibility .. ").")
+            printLogMsg("|cff56d364Combat logging started|r for \"" .. title .. "\" (" .. visibility .. ").")
         end
         refreshUI()
     end
@@ -822,7 +882,7 @@ local function stopSession(withReload)
     CheckTheLogsDB.session.action = "stop"
     CheckTheLogsDB.session.resumeAfterReload = false
     CheckTheLogsDB.session.stoppedAt = time()
-    printMsg("|cffff9a9cCombat logging stopped.|r")
+    printLogMsg("|cffff9a9cCombat logging stopped.|r")
     refreshUI()
     if withReload and not (InCombatLockdown and InCombatLockdown()) then
         triggerReload()
@@ -1206,6 +1266,144 @@ local function buildUI()
     end)
     newRunBtn:SetPoint("BOTTOMRIGHT", loggerBody, "BOTTOMRIGHT", -pad, 13)
     newRunBtn:Hide()
+
+    mainFrame.autoLogToggle = autoToggle
+end
+
+local function buildSettingsPage()
+    settingsPanel = CreateFrame("Frame", "CheckTheLogsSettingsPanel", UIParent)
+    settingsPanel.name = "CheckTheLogs"
+    settingsPanel:Hide()
+
+    local padX = 16
+    local contentW = 540
+
+    local title = makeText(settingsPanel, 18, C.primary, "LEFT")
+    title:SetPoint("TOPLEFT", settingsPanel, "TOPLEFT", padX, -16)
+    title:SetText("CheckTheLogs")
+
+    local subtitle = makeText(settingsPanel, 12, C.muted, "LEFT")
+    subtitle:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -4)
+    subtitle:SetText("Live combat logging settings — synced with /ctl and CheckTheLogs Desktop.")
+
+    settingsConnText = makeText(settingsPanel, 11, C.up, "LEFT")
+    settingsConnText:SetPoint("TOPLEFT", subtitle, "BOTTOMLEFT", 0, -8)
+
+    local autoCard = CreateFrame("Frame", nil, settingsPanel)
+    autoCard:SetSize(contentW, 56)
+    autoCard:SetPoint("TOPLEFT", settingsConnText, "BOTTOMLEFT", 0, -16)
+    makeRoundedBox(autoCard, C.card, C.border, 8, "BACKGROUND")
+
+    local autoTitle = makeText(autoCard, 13, C.fg, "LEFT")
+    autoTitle:SetPoint("TOPLEFT", autoCard, "TOPLEFT", 14, -11)
+    autoTitle:SetText("Auto-log when entering dungeons & raids")
+
+    local autoDesc = makeText(autoCard, 11, C.muted, "LEFT")
+    autoDesc:SetPoint("TOPLEFT", autoTitle, "BOTTOMLEFT", 0, -4)
+    autoDesc:SetText("Starts combat logging automatically on 5-man dungeon and raid entry.")
+
+    settingsAutoToggle = createToggle(autoCard, function(on)
+        setAutoLogInstances(on, true)
+    end)
+    settingsAutoToggle:SetPoint("RIGHT", autoCard, "RIGHT", -14, 0)
+
+    local announceCard = CreateFrame("Frame", nil, settingsPanel)
+    announceCard:SetSize(contentW, 56)
+    announceCard:SetPoint("TOPLEFT", autoCard, "BOTTOMLEFT", 0, -10)
+    makeRoundedBox(announceCard, C.card, C.border, 8, "BACKGROUND")
+
+    local announceTitle = makeText(announceCard, 13, C.fg, "LEFT")
+    announceTitle:SetPoint("TOPLEFT", announceCard, "TOPLEFT", 14, -11)
+    announceTitle:SetText("Announce logging in chat")
+
+    local announceDesc = makeText(announceCard, 11, C.muted, "LEFT")
+    announceDesc:SetPoint("TOPLEFT", announceTitle, "BOTTOMLEFT", 0, -4)
+    announceDesc:SetText("Prints a chat notice when combat logging starts or stops.")
+
+    settingsAnnounceToggle = createToggle(announceCard, function(on)
+        setAnnounceChat(on, true)
+    end)
+    settingsAnnounceToggle:SetPoint("RIGHT", announceCard, "RIGHT", -14, 0)
+
+    local visLabel = makeText(settingsPanel, 10, C.muted, "LEFT")
+    visLabel:SetPoint("TOPLEFT", announceCard, "BOTTOMLEFT", 0, -16)
+    visLabel:SetText("DEFAULT REPORT VISIBILITY")
+
+    local segTrack = CreateFrame("Frame", nil, settingsPanel)
+    segTrack:SetSize(contentW, 34)
+    segTrack:SetPoint("TOPLEFT", visLabel, "BOTTOMLEFT", 0, -6)
+    makeRoundedBox(segTrack, C.nav, C.border, 7, "BACKGROUND")
+
+    local segW = math.floor((contentW - 8) / #VISIBILITIES)
+    for i, v in ipairs(VISIBILITIES) do
+        local sb = CreateFrame("Button", nil, segTrack)
+        sb:SetSize(segW, 26)
+        sb:SetPoint("LEFT", segTrack, "LEFT", 4 + (i - 1) * segW, 0)
+        local sfill = makeRoundedSlice(sb, 5, C.raised, "BACKGROUND", 2, 0)
+        sfill:SetShown(false)
+
+        local lbl = makeText(sb, 12, C.muted, "CENTER")
+        lbl:SetPoint("CENTER", 0, 0)
+        lbl:SetText(v.label)
+
+        sb:SetScript("OnEnter", function()
+            if CheckTheLogsDB.visibility ~= v.key then
+                sfill:SetColor(C.card)
+                sfill:SetShown(true)
+                lbl:SetTextColor(rgb(C.fg))
+            end
+        end)
+        sb:SetScript("OnLeave", function()
+            refreshUI()
+        end)
+        sb:SetScript("OnClick", function()
+            playClick()
+            CheckTheLogsDB.visibility = v.key
+            refreshUI()
+        end)
+        settingsVisButtons[i] = { key = v.key, btn = sb, fill = sfill, label = lbl }
+    end
+
+    settingsVisHint = makeText(settingsPanel, 11, C.subtle, "LEFT")
+    settingsVisHint:SetPoint("TOPLEFT", segTrack, "BOTTOMLEFT", 0, -6)
+    settingsVisHint:SetWidth(contentW)
+
+    local openPanelBtn = createButton(settingsPanel, "Open CheckTheLogs Panel", "secondary", 190, 32, function()
+        openPanel(false, true)
+    end)
+    openPanelBtn:SetPoint("TOPLEFT", settingsVisHint, "BOTTOMLEFT", 0, -18)
+
+    local cmdHint = makeText(settingsPanel, 11, C.subtle, "LEFT")
+    cmdHint:SetPoint("LEFT", openPanelBtn, "RIGHT", 12, 0)
+    cmdHint:SetText("Slash commands: /ctl   /ctl autolog [on|off]   /ctl settings")
+
+    settingsPanel.autoLogToggle = settingsAutoToggle
+    settingsPanel.announceToggle = settingsAnnounceToggle
+    settingsPanel.visButtons = settingsVisButtons
+    settingsPanel:SetScript("OnShow", refreshUI)
+
+    if Settings and Settings.RegisterCanvasLayoutCategory and Settings.RegisterAddOnCategory then
+        settingsCategory = Settings.RegisterCanvasLayoutCategory(settingsPanel, "CheckTheLogs")
+        Settings.RegisterAddOnCategory(settingsCategory)
+    elseif InterfaceOptions_AddCategory then
+        InterfaceOptions_AddCategory(settingsPanel)
+    end
+end
+
+local function openSettingsPage()
+    if InCombatLockdown and InCombatLockdown() then
+        printMsg("Cannot open WoW Settings while in combat — use /ctl or wait until combat ends.")
+        return
+    end
+    if Settings and Settings.OpenToCategory and settingsCategory then
+        local id = settingsCategory.GetID and settingsCategory:GetID() or settingsCategory.ID or settingsCategory
+        Settings.OpenToCategory(id)
+    elseif InterfaceOptionsFrame_OpenToCategory and settingsPanel then
+        InterfaceOptionsFrame_OpenToCategory(settingsPanel)
+        InterfaceOptionsFrame_OpenToCategory(settingsPanel)
+    else
+        openPanel(false, true)
+    end
 end
 
 ---------------------------------------------------------------------------
@@ -1440,7 +1638,7 @@ local function updateInstancePresence(isEnteringWorld, isReloadingUi)
         resumed = true
         enableCombatLogging()
         local liveURL = (sess.code and sess.code ~= "") and reportURLFor(sess.code) or ""
-        printMsg("|cff56d364LIVE|r — \"" .. (sess.title or defaultTitle()) .. "\" (" .. (sess.visibility or "private") .. ") " .. liveURL)
+        printLogMsg("|cff56d364LIVE|r — \"" .. (sess.title or defaultTitle()) .. "\" (" .. (sess.visibility or "private") .. ") " .. liveURL)
     end
 
     local inInst, instName, instID = getInstanceState()
@@ -1524,6 +1722,7 @@ evt:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4)
         ensureDB()
         registerSnapPrefix()
         buildUI()
+        buildSettingsPage()
         refreshUI()
     elseif event == "PLAYER_ENTERING_WORLD" then
         updateInstancePresence(true, arg2 and true or false)
@@ -1560,8 +1759,10 @@ SlashCmdList["CHECKTHELOGS"] = function(msg)
         else
             setAutoLogInstances(not CheckTheLogsDB.autoLogInstances, true)
         end
+    elseif cmd == "settings" or cmd == "options" then
+        openSettingsPage()
     elseif cmd == "help" then
-        printMsg("Commands: /ctl (toggle panel), /ctl start [name], /ctl quick [name], /ctl stop, /ctl autolog [on|off]")
+        printMsg("Commands: /ctl (toggle panel), /ctl start [name], /ctl quick [name], /ctl stop, /ctl autolog [on|off], /ctl settings")
     else
         togglePanel()
     end

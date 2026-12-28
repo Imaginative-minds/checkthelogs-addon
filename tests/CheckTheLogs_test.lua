@@ -17,6 +17,25 @@ UIParent = { _name = "UIParent" }
 UISpecialFrames = {}
 SlashCmdList = {}
 local chatMessages = {}
+local registeredCategories = {}
+local openedCategoryID = nil
+Settings = {
+    RegisterCanvasLayoutCategory = function(frame, name)
+        local cat = {
+            _frame = frame,
+            _name = name,
+            ID = "cat:" .. tostring(name),
+        }
+        function cat:GetID() return self.ID end
+        return cat
+    end,
+    RegisterAddOnCategory = function(cat)
+        table.insert(registeredCategories, cat)
+    end,
+    OpenToCategory = function(id)
+        openedCategoryID = id
+    end,
+}
 DEFAULT_CHAT_FRAME = { AddMessage = function(_, msg) table.insert(chatMessages, msg) end }
 GameTooltip = {
     SetOwner = function() end,
@@ -352,5 +371,44 @@ assert(#chatMessages == 1 and chatMessages[1]:find("Combat logging started", 1, 
 CheckTheLogsDB.baseUrl = "https://server-production-471ca36e.up.railway.app/v1/reports/"
 SlashCmdList["CHECKTHELOGS"]("stop")
 assertEq(CheckTheLogsDB.baseUrl, "https://checkthelogs.app/reports/", "stale Railway baseUrl migrated to checkthelogs.app/reports/")
+
+-- 14. Blizzard Options -> AddOns -> CheckTheLogs settings page registers, syncs toggles, and opens via /ctl settings.
+assertEq(#registeredCategories, 1, "one addon settings category registered")
+assertEq(registeredCategories[1]._name, "CheckTheLogs", "settings category named CheckTheLogs")
+local settingsPanel = assert(namedFrames["CheckTheLogsSettingsPanel"], "settings panel frame created")
+assertEq(registeredCategories[1]._frame, settingsPanel, "settings category binds settings panel")
+
+-- Auto-log toggle in Blizzard Settings syncs DB and main /ctl dialog toggle.
+assertEq(settingsPanel.autoLogToggle._on, true, "settings auto-log toggle reflects current ON state")
+settingsPanel.autoLogToggle._scripts.OnClick(settingsPanel.autoLogToggle)
+assertEq(CheckTheLogsDB.autoLogInstances, false, "clicking settings auto-log toggle updates DB to false")
+assertEq(dialog.autoLogToggle._on, false, "main /ctl dialog toggle synced to false")
+settingsPanel.autoLogToggle._scripts.OnClick(settingsPanel.autoLogToggle)
+assertEq(CheckTheLogsDB.autoLogInstances, true, "clicking settings auto-log toggle updates DB back to true")
+assertEq(dialog.autoLogToggle._on, true, "main /ctl dialog toggle synced to true")
+
+-- Chat announcement toggle silences and restores logging start/stop chat messages.
+assertEq(settingsPanel.announceToggle._on, true, "chat announcements default ON")
+settingsPanel.announceToggle._scripts.OnClick(settingsPanel.announceToggle)
+assertEq(CheckTheLogsDB.announceChat, false, "clicking announce toggle disables announceChat")
+chatMessages = {}
+SlashCmdList["CHECKTHELOGS"]("quick")
+assertEq(LoggingCombat(), true, "quick start still enables combat logging when announcements muted")
+assertEq(#chatMessages, 0, "no chat notice printed while announceChat is OFF")
+settingsPanel.announceToggle._scripts.OnClick(settingsPanel.announceToggle)
+assertEq(CheckTheLogsDB.announceChat, true, "clicking announce toggle re-enables announceChat")
+chatMessages = {}
+SlashCmdList["CHECKTHELOGS"]("stop")
+assertEq(#chatMessages, 1, "stop notice printed again when announceChat is ON")
+
+-- Default visibility selector on Settings page updates CheckTheLogsDB.visibility.
+local publicBtn = settingsPanel.visButtons[3].btn
+publicBtn._scripts.OnClick(publicBtn)
+assertEq(CheckTheLogsDB.visibility, "public", "settings visibility selector updates CheckTheLogsDB.visibility")
+
+-- /ctl settings opens the registered Blizzard Settings category ID.
+openedCategoryID = nil
+SlashCmdList["CHECKTHELOGS"]("settings")
+assertEq(openedCategoryID, "cat:CheckTheLogs", "/ctl settings opens registered Blizzard Settings category")
 
 print("OK: all CheckTheLogs addon instance tests passed")
