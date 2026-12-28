@@ -16,7 +16,8 @@ local envState = {
 UIParent = { _name = "UIParent" }
 UISpecialFrames = {}
 SlashCmdList = {}
-DEFAULT_CHAT_FRAME = { AddMessage = function() end }
+local chatMessages = {}
+DEFAULT_CHAT_FRAME = { AddMessage = function(_, msg) table.insert(chatMessages, msg) end }
 GameTooltip = {
     SetOwner = function() end,
     AddLine = function() end,
@@ -308,6 +309,7 @@ assertEq(pillText:GetText(), "|cff56d364LIVE|r  Karazhan", "pill shows LIVE Kara
 
 -- 10. Desktop CheckTheLogsAuth.autoLog = true syncs autoLogInstances and enables LoggingCombat on ZONE_CHANGED_NEW_AREA.
 LoggingCombat(false)
+chatMessages = {}
 CheckTheLogsDB.autoLogInstances = false
 CheckTheLogsDB.desktopAutoLogApplied = false
 CheckTheLogsAuth.autoLog = true
@@ -318,5 +320,37 @@ fireEvent("ZONE_CHANGED_NEW_AREA")
 assertEq(CheckTheLogsDB.autoLogInstances, true, "CheckTheLogsAuth.autoLog synced into CheckTheLogsDB")
 assertEq(LoggingCombat(), true, "desktop-synced autoLog started combat logging on ZONE_CHANGED_NEW_AREA")
 assertEq(pillText:GetText(), "|cff56d364LIVE|r  Blackwing Lair", "pill shows LIVE Blackwing Lair")
+assertEq(#chatMessages, 1, "auto-log announced logging start once in chat")
+assert(chatMessages[1]:find("Combat logging started", 1, true), "auto-log chat announcement states logging started")
+assert(chatMessages[1]:find("Blackwing Lair", 1, true), "auto-log chat announcement names the instance")
+assert(chatMessages[1]:find("/ctl autolog off", 1, true), "auto-log chat announcement explains how to disable")
+
+-- 11. /ctl autolog off disables instance auto-logging (even with desktop autoLog still true) and announces in chat.
+LoggingCombat(false)
+chatMessages = {}
+SlashCmdList["CHECKTHELOGS"]("autolog off")
+assertEq(CheckTheLogsDB.autoLogInstances, false, "/ctl autolog off disables autoLogInstances")
+assert(#chatMessages == 1 and chatMessages[1]:find("OFF", 1, true), "/ctl autolog off confirms OFF in chat")
+envState = { inInstance = false, instanceType = "none", instanceName = "", instanceID = 0, realZone = "Silithus" }
+fireEvent("ZONE_CHANGED_NEW_AREA")
+envState = { inInstance = true, instanceType = "raid", instanceName = "Temple of Ahn'Qiraj", instanceID = 531, realZone = "Temple of Ahn'Qiraj" }
+fireEvent("PLAYER_ENTERING_WORLD", false, false)
+assertEq(LoggingCombat(), false, "entering instance does not auto-log while autoLogInstances is off")
+
+-- 12. /ctl autolog on re-enables auto-log and /ctl quick announces combat logging started.
+chatMessages = {}
+SlashCmdList["CHECKTHELOGS"]("autolog on")
+assertEq(CheckTheLogsDB.autoLogInstances, true, "/ctl autolog on re-enables autoLogInstances")
+assert(#chatMessages == 1 and chatMessages[1]:find("ON", 1, true), "/ctl autolog on confirms ON in chat")
+
+chatMessages = {}
+SlashCmdList["CHECKTHELOGS"]("quick")
+assertEq(LoggingCombat(), true, "/ctl quick enables combat logging")
+assert(#chatMessages == 1 and chatMessages[1]:find("Combat logging started", 1, true), "/ctl quick announces combat logging started")
+
+-- 13. Stale Railway /v1/reports/ baseUrl migrates to checkthelogs.app/reports/.
+CheckTheLogsDB.baseUrl = "https://server-production-471ca36e.up.railway.app/v1/reports/"
+SlashCmdList["CHECKTHELOGS"]("stop")
+assertEq(CheckTheLogsDB.baseUrl, "https://checkthelogs.app/reports/", "stale Railway baseUrl migrated to checkthelogs.app/reports/")
 
 print("OK: all CheckTheLogs addon instance tests passed")
