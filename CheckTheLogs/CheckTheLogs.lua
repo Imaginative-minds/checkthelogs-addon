@@ -840,6 +840,8 @@ local function startSession(title, visibility, withReload, isAutoLog)
     visibility = visibility or CheckTheLogsDB.visibility or "private"
     local code = withReload and generateCode() or ""
     local url = code ~= "" and reportURLFor(code) or ""
+    local inInst, instName, instID = getInstanceState()
+    local zoneName = (inInst and instName ~= "") and instName or currentZoneName()
     CheckTheLogsDB.visibility = visibility
     CheckTheLogsDB.session = {
         id = string.format("%d-%d", time(), math.random(1000, 9999)),
@@ -848,7 +850,8 @@ local function startSession(title, visibility, withReload, isAutoLog)
         action = "start",
         title = title,
         visibility = visibility,
-        zone = currentZoneName(),
+        zone = zoneName,
+        instanceID = (inInst and instID and instID ~= 0) and instID or nil,
         character = UnitName and UnitName("player") or "",
         realm = GetRealmName and GetRealmName() or "",
         timestamp = time(),
@@ -1625,6 +1628,20 @@ end
 ---------------------------------------------------------------------------
 -- Events & Slash Commands
 ---------------------------------------------------------------------------
+local ACTIVE_SESSION_MAX_AGE = 6 * 3600
+
+local function isActiveSessionForInstance(sess, instName, instID)
+    if type(sess) ~= "table" or sess.action ~= "start" then return false end
+    local now = time and time() or 0
+    if type(sess.timestamp) == "number" and now > 0 and (now - sess.timestamp) > ACTIVE_SESSION_MAX_AGE then
+        return false
+    end
+    if instID and instID ~= 0 and type(sess.instanceID) == "number" and sess.instanceID ~= 0 then
+        return sess.instanceID == instID
+    end
+    return instName ~= "" and type(sess.zone) == "string" and sess.zone == instName
+end
+
 local lastInInstance = false
 local lastInstanceKey = nil
 local lastInstanceName = ""
@@ -1665,11 +1682,29 @@ local function updateInstancePresence(isEnteringWorld, isReloadingUi)
         return
     end
 
+    -- If the player wiped, released spirit to the graveyard, and ran back into
+    -- the same instance, restore combat logging & keep the active session intact
+    -- instead of losing state or popping up the Start dialog again.
+    if not resumed and isConnected() and isActiveSessionForInstance(sess, instName, instID) then
+        if not (LoggingCombat and LoggingCombat()) then
+            enableCombatLogging()
+            printLogMsg("|cff56d364Resumed combat logging|r for \"" .. (sess.title or instName) .. "\".")
+        end
+        sess.timestamp = time and time() or sess.timestamp
+        if instName ~= "" then sess.zone = instName end
+        if instID and instID ~= 0 then sess.instanceID = instID end
+        resumed = true
+    end
+
     if instName ~= "" then
         if sess and LoggingCombat and LoggingCombat() then
-            if sess.zone ~= instName or type(sess.title) ~= "string" or sess.title == "" or sess.title == "Live Run" then
+            local sameInst = isActiveSessionForInstance(sess, instName, instID)
+            if not sameInst or type(sess.title) ~= "string" or sess.title == "" or sess.title == "Live Run" then
                 sess.zone = instName
                 sess.title = instName
+            end
+            if instID and instID ~= 0 then
+                sess.instanceID = instID
             end
         end
         if nameField and not nameField._focused and (instName ~= lastInstanceName or trim(nameField:GetText()) == "") then

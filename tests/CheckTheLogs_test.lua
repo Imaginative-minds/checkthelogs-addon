@@ -411,4 +411,58 @@ openedCategoryID = nil
 SlashCmdList["CHECKTHELOGS"]("settings")
 assertEq(openedCategoryID, "cat:CheckTheLogs", "/ctl settings opens registered Blizzard Settings category")
 
+-- 15. Wipe + release spirit to graveyard + run back resumes active session (manual mode) without re-prompting.
+LoggingCombat(false)
+CheckTheLogsDB.autoLogInstances = false
+envState = { inInstance = true, instanceType = "raid", instanceName = "Barrow Deeps", instanceID = 3003, realZone = "Barrow Deeps" }
+fireEvent("PLAYER_ENTERING_WORLD", false, false)
+SlashCmdList["CHECKTHELOGS"]("quick Guild Prog Night")
+dialog:Hide()
+local origId = CheckTheLogsDB.session.id
+CheckTheLogsDB.session.code = "PROG1234"
+assertEq(LoggingCombat(), true, "manual quick start enabled logging")
+assertEq(CheckTheLogsDB.session.instanceID, 3003, "session recorded instanceID")
+
+-- Wipe -> Release Spirit to open-world graveyard, and LoggingCombat drops off outside instance.
+envState = { inInstance = false, instanceType = "none", instanceName = "", instanceID = 0, realZone = "Mount Hyjal" }
+fireEvent("PLAYER_ENTERING_WORLD", false, false)
+LoggingCombat(false)
+assertEq(pill:IsShown(), false, "pill hides at open-world graveyard")
+
+-- Run back through the Barrow Deeps portal -> auto-resumes logging, preserves session, does NOT pop Start dialog.
+chatMessages = {}
+envState = { inInstance = true, instanceType = "raid", instanceName = "Barrow Deeps", instanceID = 3003, realZone = "Barrow Deeps" }
+fireEvent("PLAYER_ENTERING_WORLD", false, false)
+assertEq(LoggingCombat(), true, "combat logging auto-resumed on run-back to same instance")
+assertEq(CheckTheLogsDB.session.id, origId, "session id preserved across wipe run-back")
+assertEq(CheckTheLogsDB.session.code, "PROG1234", "session report code preserved across wipe run-back")
+assertEq(CheckTheLogsDB.session.title, "Guild Prog Night", "custom run title preserved across wipe run-back")
+assertEq(dialog:IsShown(), false, "Start dialog does NOT pop up again after wipe run-back")
+assertEq(pill:IsShown(), true, "pill shown again after wipe run-back")
+assertEq(pillText:GetText(), "|cff56d364LIVE|r  Guild Prog Night", "pill restores LIVE custom title")
+assert(#chatMessages == 1 and chatMessages[1]:find("Resumed combat logging", 1, true), "prints resumed notice in chat")
+
+-- 16. Auto-log ON + wipe run-back also preserves existing session instead of overwriting it.
+CheckTheLogsDB.autoLogInstances = true
+envState = { inInstance = false, instanceType = "none", instanceName = "", instanceID = 0, realZone = "Mount Hyjal" }
+fireEvent("PLAYER_ENTERING_WORLD", false, false)
+LoggingCombat(false)
+envState = { inInstance = true, instanceType = "raid", instanceName = "Barrow Deeps", instanceID = 3003, realZone = "Barrow Deeps" }
+fireEvent("PLAYER_ENTERING_WORLD", false, false)
+assertEq(LoggingCombat(), true, "auto-log run-back re-enabled combat logging")
+assertEq(CheckTheLogsDB.session.id, origId, "auto-log run-back preserved original session id")
+assertEq(CheckTheLogsDB.session.code, "PROG1234", "auto-log run-back preserved original report code")
+
+-- 17. Explicit /ctl stop does NOT auto-resume on re-entry when autoLogInstances is off.
+CheckTheLogsDB.autoLogInstances = false
+SlashCmdList["CHECKTHELOGS"]("stop")
+dialog:Hide()
+assertEq(CheckTheLogsDB.session.action, "stop", "/ctl stop marks session stopped")
+envState = { inInstance = false, instanceType = "none", instanceName = "", instanceID = 0, realZone = "Mount Hyjal" }
+fireEvent("PLAYER_ENTERING_WORLD", false, false)
+envState = { inInstance = true, instanceType = "raid", instanceName = "Barrow Deeps", instanceID = 3003, realZone = "Barrow Deeps" }
+fireEvent("PLAYER_ENTERING_WORLD", false, false)
+assertEq(LoggingCombat(), false, "stopped session does NOT auto-resume on re-entry")
+assertEq(dialog:IsShown(), true, "stopped session prompts normally on fresh entry")
+
 print("OK: all CheckTheLogs addon instance tests passed")
