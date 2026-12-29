@@ -840,8 +840,7 @@ local function startSession(title, visibility, withReload, isAutoLog)
     visibility = visibility or CheckTheLogsDB.visibility or "private"
     local code = withReload and generateCode() or ""
     local url = code ~= "" and reportURLFor(code) or ""
-    local inInst, instName, instID = getInstanceState()
-    local zoneName = (inInst and instName ~= "") and instName or currentZoneName()
+    local _, _, instID = getInstanceState()
     CheckTheLogsDB.visibility = visibility
     CheckTheLogsDB.session = {
         id = string.format("%d-%d", time(), math.random(1000, 9999)),
@@ -850,8 +849,8 @@ local function startSession(title, visibility, withReload, isAutoLog)
         action = "start",
         title = title,
         visibility = visibility,
-        zone = zoneName,
-        instanceID = (inInst and instID and instID ~= 0) and instID or nil,
+        zone = currentZoneName(),
+        instanceID = (instID and instID ~= 0) and instID or nil,
         character = UnitName and UnitName("player") or "",
         realm = GetRealmName and GetRealmName() or "",
         timestamp = time(),
@@ -1633,7 +1632,17 @@ local ACTIVE_SESSION_MAX_AGE = 6 * 3600
 local function isActiveSessionForInstance(sess, instName, instID)
     if type(sess) ~= "table" or sess.action ~= "start" then return false end
     local now = time and time() or 0
-    if type(sess.timestamp) == "number" and now > 0 and (now - sess.timestamp) > ACTIVE_SESSION_MAX_AGE then
+    if now > 0 then
+        if type(sess.timestamp) ~= "number" or sess.timestamp <= 0 or (now - sess.timestamp) > ACTIVE_SESSION_MAX_AGE then
+            return false
+        end
+    end
+    local player = UnitName and UnitName("player") or ""
+    if type(sess.character) == "string" and sess.character ~= "" and player ~= "" and sess.character ~= player then
+        return false
+    end
+    local realm = GetRealmName and GetRealmName() or ""
+    if type(sess.realm) == "string" and sess.realm ~= "" and realm ~= "" and sess.realm ~= realm then
         return false
     end
     if instID and instID ~= 0 and type(sess.instanceID) == "number" and sess.instanceID ~= 0 then
@@ -1691,17 +1700,16 @@ local function updateInstancePresence(isEnteringWorld, isReloadingUi)
             printLogMsg("|cff56d364Resumed combat logging|r for \"" .. (sess.title or instName) .. "\".")
         end
         sess.timestamp = time and time() or sess.timestamp
-        if instName ~= "" then sess.zone = instName end
-        if instID and instID ~= 0 then sess.instanceID = instID end
         resumed = true
     end
 
     if instName ~= "" then
         if sess and LoggingCombat and LoggingCombat() then
-            local sameInst = isActiveSessionForInstance(sess, instName, instID)
-            if not sameInst or type(sess.title) ~= "string" or sess.title == "" or sess.title == "Live Run" then
+            if not resumed or type(sess.title) ~= "string" or sess.title == "" or sess.title == "Live Run" then
                 sess.zone = instName
                 sess.title = instName
+            else
+                sess.zone = instName
             end
             if instID and instID ~= 0 then
                 sess.instanceID = instID
