@@ -465,4 +465,44 @@ fireEvent("PLAYER_ENTERING_WORLD", false, false)
 assertEq(LoggingCombat(), false, "stopped session does NOT auto-resume on re-entry")
 assertEq(dialog:IsShown(), true, "stopped session prompts normally on fresh entry")
 
+-- 18. Alt character on same account does NOT hijack another character's unstopped session.
+dialog:Hide()
+CheckTheLogsDB.autoLogInstances = false
+CheckTheLogsDB.session = {
+    id = "other-char-1",
+    code = "MAINCODE",
+    action = "start",
+    title = "Main's Raid",
+    zone = "Barrow Deeps",
+    instanceID = 3003,
+    character = "OtherCharacter",
+    realm = "TestRealm",
+    timestamp = time(),
+}
+envState = { inInstance = false, instanceType = "none", instanceName = "", instanceID = 0, realZone = "Mount Hyjal" }
+fireEvent("PLAYER_ENTERING_WORLD", false, false)
+envState = { inInstance = true, instanceType = "raid", instanceName = "Barrow Deeps", instanceID = 3003, realZone = "Barrow Deeps" }
+fireEvent("PLAYER_ENTERING_WORLD", false, false)
+assertEq(LoggingCombat(), false, "alt character must not auto-resume main's unstopped session")
+assertEq(dialog:IsShown(), true, "alt character gets normal Start dialog")
+
+-- 19. Legacy/corrupt session missing a valid timestamp does NOT auto-resume indefinitely.
+dialog:Hide()
+CheckTheLogsDB.session = {
+    id = "no-ts-1",
+    action = "start",
+    title = "Legacy Run",
+    zone = "Barrow Deeps",
+    instanceID = 3003,
+    character = "Tester",
+    realm = "TestRealm",
+    timestamp = nil,
+}
+envState = { inInstance = false, instanceType = "none", instanceName = "", instanceID = 0, realZone = "Mount Hyjal" }
+fireEvent("PLAYER_ENTERING_WORLD", false, false)
+envState = { inInstance = true, instanceType = "raid", instanceName = "Barrow Deeps", instanceID = 3003, realZone = "Barrow Deeps" }
+fireEvent("PLAYER_ENTERING_WORLD", false, false)
+assertEq(LoggingCombat(), false, "session without valid timestamp must not auto-resume")
+assertEq(dialog:IsShown(), true, "session without valid timestamp shows Start dialog")
+
 print("OK: all CheckTheLogs addon instance tests passed")
