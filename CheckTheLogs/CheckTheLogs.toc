@@ -2,7 +2,7 @@
 ## Title: |cfff2b84bCheckTheLogs|r
 ## Notes: Start, name, and sync live combat logs to CheckTheLogs from in-game (/ctl)
 ## Author: CheckTheLogs
-## Version: 0.5.7
+## Version: 0.5.8
 ## IconTexture: Interface\AddOns\CheckTheLogs\Media\icon
 ## SavedVariables: CheckTheLogsDB
 

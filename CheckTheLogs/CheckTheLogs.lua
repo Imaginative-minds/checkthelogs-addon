@@ -313,6 +313,13 @@ local function disableCombatLogging()
     if LoggingCombat and LoggingCombat() then LoggingCombat(false) end
 end
 
+local function isOwnLoggingActive()
+    local logging = LoggingCombat and LoggingCombat() or false
+    if not logging then return false end
+    local sess = CheckTheLogsDB and CheckTheLogsDB.session
+    return type(sess) == "table" and sess.action == "start"
+end
+
 local function triggerReload()
     if C_UI and C_UI.Reload then
         C_UI.Reload()
@@ -704,7 +711,9 @@ local function refreshUI()
     if loggerBody then loggerBody:Show() end
     if statusChip then statusChip:SetWidth(58) end
 
-    local active = LoggingCombat and LoggingCombat() or false
+    local logging = LoggingCombat and LoggingCombat() or false
+    local active = isOwnLoggingActive()
+    local externalLogging = logging and not active
     local sess = CheckTheLogsDB.session
     local vis = CheckTheLogsDB.visibility or "private"
 
@@ -778,22 +787,37 @@ local function refreshUI()
         local hasInstName = inInst and instName ~= ""
         if pillDot then pillDot:SetVertexColor(rgb(C.primary)) end
         setPulsing(pillDotPulse, pillDot, false)
-        if pillBorder then pillBorder:SetColor(C.border) end
+        if pillBorder then pillBorder:SetColor(externalLogging and C.primaryBorder or C.border) end
         if pillText then
-            pillText:SetText(hasInstName and truncateText(instName, 24) or "CheckTheLogs")
-            pillText:SetTextColor(rgb(hasInstName and C.fg or C.muted))
+            if externalLogging then
+                local zoneLabel = hasInstName and ("  " .. truncateText(instName, 20)) or ""
+                pillText:SetText("|cfff2b84bEXT LOG|r" .. zoneLabel)
+                pillText:SetTextColor(rgb(C.fg))
+            else
+                pillText:SetText(hasInstName and truncateText(instName, 24) or "CheckTheLogs")
+                pillText:SetTextColor(rgb(hasInstName and C.fg or C.muted))
+            end
         end
         if pillFrame and pillText then
             pillFrame:SetWidth(math.max(120, math.min(264, (pillText:GetStringWidth() or 84) + 38)))
         end
 
         if statusChipFill then
-            statusChipFill:SetColor(C.raised)
-            statusChipBorder:SetColor(C.border)
-            statusChipDot:SetVertexColor(rgb(C.subtle))
-            setPulsing(statusChipPulse, statusChipDot, false)
-            statusChipLabel:SetText("IDLE")
-            statusChipLabel:SetTextColor(rgb(C.muted))
+            if externalLogging then
+                statusChipFill:SetColor(C.primaryBg)
+                statusChipBorder:SetColor(C.primaryBorder)
+                statusChipDot:SetVertexColor(rgb(C.primary))
+                setPulsing(statusChipPulse, statusChipDot, false)
+                statusChipLabel:SetText("EXT")
+                statusChipLabel:SetTextColor(rgb(C.primary))
+            else
+                statusChipFill:SetColor(C.raised)
+                statusChipBorder:SetColor(C.border)
+                statusChipDot:SetVertexColor(rgb(C.subtle))
+                setPulsing(statusChipPulse, statusChipDot, false)
+                statusChipLabel:SetText("IDLE")
+                statusChipLabel:SetTextColor(rgb(C.muted))
+            end
         end
         if urlSection and mainFrame then
             urlSection:Hide()
@@ -896,7 +920,7 @@ end
 local function syncNameField(forceInstance)
     if not nameField then return end
     local inInst, instName = getInstanceState()
-    local active = LoggingCombat and LoggingCombat() or false
+    local active = isOwnLoggingActive()
     local sess = CheckTheLogsDB and CheckTheLogsDB.session
     if forceInstance and inInst and instName ~= "" then
         nameField:SetText(instName)
@@ -930,7 +954,7 @@ local function openPanel(animate, autoFocus)
         mainFrame:Show()
     end
     if autoFocus then
-        local active = LoggingCombat and LoggingCombat() or false
+        local active = isOwnLoggingActive()
         if active and urlSection and urlSection:IsShown() then
             urlField:Focus()
         else
@@ -981,8 +1005,10 @@ local function buildUI()
         GameTooltip:SetOwner(pillFrame, "ANCHOR_BOTTOM")
         GameTooltip:AddLine("CheckTheLogs", rgb(C.primary))
         GameTooltip:AddLine("Left-click: Open live logger (/ctl)", rgb(C.fg))
-        if LoggingCombat and LoggingCombat() then
+        if isOwnLoggingActive() then
             GameTooltip:AddLine("Right-click: Stop live logging", rgb(C.dangerFg))
+        elseif LoggingCombat and LoggingCombat() then
+            GameTooltip:AddLine("Logging active via another addon", rgb(C.primary))
         end
         GameTooltip:AddLine("Drag to move", rgb(C.muted))
         GameTooltip:Show()
@@ -1002,7 +1028,7 @@ local function buildUI()
     end)
     pillFrame:SetScript("OnClick", function(_, button)
         playClick()
-        if button == "RightButton" and LoggingCombat and LoggingCombat() then
+        if button == "RightButton" and isOwnLoggingActive() then
             stopSession(false)
             return
         end
@@ -1724,7 +1750,7 @@ local function updateInstancePresence(isEnteringWorld, isReloadingUi, isInitialL
     end
 
     if instName ~= "" then
-        if sess and LoggingCombat and LoggingCombat() then
+        if sess and isOwnLoggingActive() then
             if not resumed or type(sess.title) ~= "string" or sess.title == "" or sess.title == "Live Run" then
                 sess.zone = instName
                 sess.title = instName
@@ -1763,8 +1789,7 @@ local function updateInstancePresence(isEnteringWorld, isReloadingUi, isInitialL
         if pillFrame then
             playSlideIn(pillFrame)
         end
-        local active = LoggingCombat and LoggingCombat() or false
-        if not resumed and not active then
+        if not resumed and not isOwnLoggingActive() then
             openPanel(true, false)
         end
     elseif pillFrame and not pillFrame:IsShown() then
