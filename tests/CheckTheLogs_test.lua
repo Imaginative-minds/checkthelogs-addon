@@ -530,4 +530,105 @@ chatMessages = {}
 fireEvent("ZONE_CHANGED_NEW_AREA")
 assertEq(#chatMessages, 0, "subsequent zone event inside the same active instance does not double-announce")
 
+-- 21. PLAYER_LOGOUT outside an instance (e.g. hearthed to Ironforge after raid) marks session stopped
+-- before WoW flushes SavedVariables to disk, even if LoggingCombat() was still on.
+CheckTheLogsDB.session = {
+    id = "hearth-logout-1",
+    code = "HYJAL001",
+    action = "start",
+    title = "Hyjal Summit",
+    zone = "Hyjal Summit",
+    instanceID = 534,
+    character = "Tester",
+    realm = "TestRealm",
+    timestamp = time(),
+    resumeAfterReload = false,
+}
+LoggingCombat(true)
+envState = { inInstance = false, instanceType = "none", instanceName = "", instanceID = 0, realZone = "Ironforge" }
+fireEvent("PLAYER_LOGOUT")
+assertEq(CheckTheLogsDB.session.action, "stop", "PLAYER_LOGOUT outside an instance marks session stopped")
+assert(type(CheckTheLogsDB.session.stoppedAt) == "number" and CheckTheLogsDB.session.stoppedAt > 0, "PLAYER_LOGOUT records stoppedAt")
+
+-- 22. Intentional /ctl start reload (resumeAfterReload = true) keeps session active across PLAYER_LOGOUT
+-- even outside an instance, and resumes LoggingCombat on PLAYER_ENTERING_WORLD.
+LoggingCombat(false)
+envState = { inInstance = false, instanceType = "none", instanceName = "", instanceID = 0, realZone = "Ironforge" }
+SlashCmdList["CHECKTHELOGS"]("start World Boss Night")
+assertEq(CheckTheLogsDB.session.action, "start", "/ctl start sets action=start")
+assertEq(CheckTheLogsDB.session.resumeAfterReload, true, "/ctl start sets resumeAfterReload=true")
+fireEvent("PLAYER_LOGOUT")
+assertEq(CheckTheLogsDB.session.action, "start", "PLAYER_LOGOUT preserves action=start when resumeAfterReload=true")
+fireEvent("PLAYER_ENTERING_WORLD", false, true)
+assertEq(LoggingCombat(), true, "PLAYER_ENTERING_WORLD resumes combat logging after /ctl start reload")
+assertEq(CheckTheLogsDB.session.resumeAfterReload, false, "resumeAfterReload clears after reload completes")
+
+-- 23. Mid-raid /reload (inside instance + LoggingCombat active + fresh session) preserves session across PLAYER_LOGOUT.
+CheckTheLogsDB.session = {
+    id = "mid-raid-reload-1",
+    code = "HYJAL002",
+    action = "start",
+    title = "Hyjal Summit",
+    zone = "Hyjal Summit",
+    instanceID = 534,
+    character = "Tester",
+    realm = "TestRealm",
+    timestamp = time(),
+    resumeAfterReload = false,
+}
+LoggingCombat(true)
+envState = { inInstance = true, instanceType = "raid", instanceName = "Hyjal Summit", instanceID = 534, realZone = "Hyjal Summit" }
+fireEvent("PLAYER_LOGOUT")
+assertEq(CheckTheLogsDB.session.action, "start", "mid-raid /reload inside instance with active logging keeps action=start")
+
+-- 24. Fresh login outside an instance (e.g. after crash/unstopped raid) scrubs leftover start session in memory.
+LoggingCombat(false)
+CheckTheLogsDB.session = {
+    id = "crash-leftover-1",
+    code = "HYJAL003",
+    action = "start",
+    title = "Hyjal Summit",
+    zone = "Hyjal Summit",
+    instanceID = 534,
+    character = "Tester",
+    realm = "TestRealm",
+    timestamp = time() - 60,
+    resumeAfterReload = false,
+}
+envState = { inInstance = false, instanceType = "none", instanceName = "", instanceID = 0, realZone = "Ironforge" }
+fireEvent("PLAYER_ENTERING_WORLD", true, false)
+assertEq(CheckTheLogsDB.session.action, "stop", "fresh login outside an instance scrubs unstopped session")
+
+-- 25. Expired session (> 6h old) scrubs to stop even on non-initial zone events, while a fresh
+-- wipe run-back (isInitialLogin = false) with LoggingCombat already off still preserves action=start.
+LoggingCombat(false)
+CheckTheLogsDB.session = {
+    id = "expired-3d-1",
+    action = "start",
+    title = "Hyjal Summit",
+    zone = "Hyjal Summit",
+    instanceID = 534,
+    character = "Tester",
+    realm = "TestRealm",
+    timestamp = time() - (7 * 3600),
+    resumeAfterReload = false,
+}
+envState = { inInstance = false, instanceType = "none", instanceName = "", instanceID = 0, realZone = "Ironforge" }
+fireEvent("ZONE_CHANGED_NEW_AREA")
+assertEq(CheckTheLogsDB.session.action, "stop", "expired session scrubs to stop outside instance")
+
+CheckTheLogsDB.session = {
+    id = "fresh-wipe-runback-1",
+    action = "start",
+    title = "Hyjal Summit",
+    zone = "Hyjal Summit",
+    instanceID = 534,
+    character = "Tester",
+    realm = "TestRealm",
+    timestamp = time() - 300,
+    resumeAfterReload = false,
+}
+fireEvent("PLAYER_ENTERING_WORLD", false, false)
+assertEq(CheckTheLogsDB.session.action, "start", "fresh wipe run-back (isInitialLogin=false) preserves action=start even if LoggingCombat dropped")
+
 print("OK: all CheckTheLogs addon instance tests passed")
