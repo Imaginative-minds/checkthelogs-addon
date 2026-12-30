@@ -1,6 +1,6 @@
 local ADDON_NAME = ...
-local PREFIX = "|cfff2b84b[CheckTheLogs]|r "
 local MEDIA = "Interface\\AddOns\\CheckTheLogs\\Media\\"
+local PREFIX = "|cfff2b84b[|T" .. MEDIA .. "icon:0|t CheckTheLogs]|r "
 local DEFAULT_BASE_URL = "https://checkthelogs.app/reports/"
 local BASE62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 
@@ -98,6 +98,12 @@ end
 local function printLogMsg(msg)
     if CheckTheLogsDB and CheckTheLogsDB.announceChat == false then return end
     printMsg(msg)
+end
+
+local function printLoggingState(active, extra)
+    local state = active and "|cff56d364ACTIVE|r." or "|cffff9a9cINACTIVE|r."
+    local suffix = (extra and extra ~= "") and (" " .. extra) or ""
+    printLogMsg("|cfff2b84bLogging state changed to|r " .. state .. suffix)
 end
 
 local function trim(s)
@@ -826,7 +832,7 @@ local function setAnnounceChat(on, announce)
     end
 end
 
-local function startSession(title, visibility, withReload, isAutoLog)
+local function startSession(title, visibility, withReload)
     ensureDB()
     if not isConnected() then
         printMsg("|cfff2b84bSign in required:|r open " .. authConnectURL() .. " in your browser, then click Reload UI.")
@@ -861,19 +867,15 @@ local function startSession(title, visibility, withReload, isAutoLog)
         if InCombatLockdown and InCombatLockdown() then
             CheckTheLogsDB.session.resumeAfterReload = false
             enableCombatLogging()
-            printLogMsg("|cff56d364Combat logging started|r for \"" .. title .. "\" (in combat — skipped reload).")
+            printLoggingState(true)
             refreshUI()
             return
         end
-        printLogMsg("|cff56d364Combat logging started|r — syncing \"" .. title .. "\" (" .. visibility .. ") -> " .. url)
+        printLoggingState(true, url)
         triggerReload()
     else
         enableCombatLogging()
-        if isAutoLog then
-            printLogMsg("|cff56d364Combat logging started|r for \"" .. title .. "\" (auto-log). Use /ctl settings or /ctl autolog off to change.")
-        else
-            printLogMsg("|cff56d364Combat logging started|r for \"" .. title .. "\" (" .. visibility .. ").")
-        end
+        printLoggingState(true)
         refreshUI()
     end
 end
@@ -884,7 +886,7 @@ local function stopSession(withReload)
     CheckTheLogsDB.session.action = "stop"
     CheckTheLogsDB.session.resumeAfterReload = false
     CheckTheLogsDB.session.stoppedAt = time()
-    printLogMsg("|cffff9a9cCombat logging stopped.|r")
+    printLoggingState(false)
     refreshUI()
     if withReload and not (InCombatLockdown and InCombatLockdown()) then
         triggerReload()
@@ -1664,7 +1666,7 @@ local function updateInstancePresence(isEnteringWorld, isReloadingUi)
         resumed = true
         enableCombatLogging()
         local liveURL = (sess.code and sess.code ~= "") and reportURLFor(sess.code) or ""
-        printLogMsg("|cff56d364LIVE|r — \"" .. (sess.title or defaultTitle()) .. "\" (" .. (sess.visibility or "private") .. ") " .. liveURL)
+        printLoggingState(true, liveURL)
     end
 
     local inInst, instName, instID = getInstanceState()
@@ -1697,7 +1699,7 @@ local function updateInstancePresence(isEnteringWorld, isReloadingUi)
     if not resumed and isConnected() and isActiveSessionForInstance(sess, instName, instID) then
         if not (LoggingCombat and LoggingCombat()) then
             enableCombatLogging()
-            printLogMsg("|cff56d364Resumed combat logging|r for \"" .. (sess.title or instName) .. "\".")
+            printLoggingState(true)
         end
         sess.timestamp = time and time() or sess.timestamp
         resumed = true
@@ -1727,8 +1729,8 @@ local function updateInstancePresence(isEnteringWorld, isReloadingUi)
     if instanceKey ~= "" then lastInstanceKey = instanceKey end
 
     if (isEnteringWorld or enteredInstance) and not resumed and isConnected() and CheckTheLogsDB.autoLogInstances then
-        if not (LoggingCombat and LoggingCombat()) then
-            startSession(instName ~= "" and instName or defaultTitle(), CheckTheLogsDB.visibility, false, true)
+        if not (LoggingCombat and LoggingCombat()) or not isActiveSessionForInstance(sess, instName, instID) then
+            startSession(instName ~= "" and instName or defaultTitle(), CheckTheLogsDB.visibility, false)
         end
     end
 
