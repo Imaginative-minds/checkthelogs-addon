@@ -340,9 +340,8 @@ assertEq(CheckTheLogsDB.autoLogInstances, true, "CheckTheLogsAuth.autoLog synced
 assertEq(LoggingCombat(), true, "desktop-synced autoLog started combat logging on ZONE_CHANGED_NEW_AREA")
 assertEq(pillText:GetText(), "|cff56d364LIVE|r  Blackwing Lair", "pill shows LIVE Blackwing Lair")
 assertEq(#chatMessages, 1, "auto-log announced logging start once in chat")
-assert(chatMessages[1]:find("Combat logging started", 1, true), "auto-log chat announcement states logging started")
-assert(chatMessages[1]:find("Blackwing Lair", 1, true), "auto-log chat announcement names the instance")
-assert(chatMessages[1]:find("/ctl autolog off", 1, true), "auto-log chat announcement explains how to disable")
+assert(chatMessages[1]:find("|TInterface\\AddOns\\CheckTheLogs\\Media\\icon:0|t CheckTheLogs", 1, true), "auto-log chat announcement includes inline icon prefix")
+assert(chatMessages[1]:find("Logging state changed to|r |cff56d364ACTIVE|r.", 1, true), "auto-log chat announcement states Logging state changed to ACTIVE.")
 
 -- 11. /ctl autolog off disables instance auto-logging (even with desktop autoLog still true) and announces in chat.
 LoggingCombat(false)
@@ -365,7 +364,10 @@ assert(#chatMessages == 1 and chatMessages[1]:find("ON", 1, true), "/ctl autolog
 chatMessages = {}
 SlashCmdList["CHECKTHELOGS"]("quick")
 assertEq(LoggingCombat(), true, "/ctl quick enables combat logging")
-assert(#chatMessages == 1 and chatMessages[1]:find("Combat logging started", 1, true), "/ctl quick announces combat logging started")
+assert(#chatMessages == 1
+    and chatMessages[1]:find("|TInterface\\AddOns\\CheckTheLogs\\Media\\icon:0|t CheckTheLogs", 1, true)
+    and chatMessages[1]:find("Logging state changed to|r |cff56d364ACTIVE|r.", 1, true),
+    "/ctl quick announces icon + ACTIVE logging state")
 
 -- 13. Stale Railway /v1/reports/ baseUrl migrates to checkthelogs.app/reports/.
 CheckTheLogsDB.baseUrl = "https://server-production-471ca36e.up.railway.app/v1/reports/"
@@ -399,7 +401,7 @@ settingsPanel.announceToggle._scripts.OnClick(settingsPanel.announceToggle)
 assertEq(CheckTheLogsDB.announceChat, true, "clicking announce toggle re-enables announceChat")
 chatMessages = {}
 SlashCmdList["CHECKTHELOGS"]("stop")
-assertEq(#chatMessages, 1, "stop notice printed again when announceChat is ON")
+assert(#chatMessages == 1 and chatMessages[1]:find("Logging state changed to|r |cffff9a9cINACTIVE|r.", 1, true), "stop notice prints INACTIVE when announceChat is ON")
 
 -- Default visibility selector on Settings page updates CheckTheLogsDB.visibility.
 local publicBtn = settingsPanel.visButtons[3].btn
@@ -440,7 +442,7 @@ assertEq(CheckTheLogsDB.session.title, "Guild Prog Night", "custom run title pre
 assertEq(dialog:IsShown(), false, "Start dialog does NOT pop up again after wipe run-back")
 assertEq(pill:IsShown(), true, "pill shown again after wipe run-back")
 assertEq(pillText:GetText(), "|cff56d364LIVE|r  Guild Prog Night", "pill restores LIVE custom title")
-assert(#chatMessages == 1 and chatMessages[1]:find("Resumed combat logging", 1, true), "prints resumed notice in chat")
+assert(#chatMessages == 1 and chatMessages[1]:find("Logging state changed to|r |cff56d364ACTIVE|r.", 1, true), "prints ACTIVE notice in chat on run-back resume")
 
 -- 16. Auto-log ON + wipe run-back also preserves existing session instead of overwriting it.
 CheckTheLogsDB.autoLogInstances = true
@@ -504,5 +506,28 @@ envState = { inInstance = true, instanceType = "raid", instanceName = "Barrow De
 fireEvent("PLAYER_ENTERING_WORLD", false, false)
 assertEq(LoggingCombat(), false, "session without valid timestamp must not auto-resume")
 assertEq(dialog:IsShown(), true, "session without valid timestamp shows Start dialog")
+
+-- 20. Auto-log still starts a CheckTheLogs session and announces ACTIVE even when
+-- another addon (e.g. !ArchonLogger) already flipped LoggingCombat(true) before us,
+-- and does not double-announce on subsequent zone events in the same instance.
+CheckTheLogsDB.autoLogInstances = true
+CheckTheLogsDB.announceChat = true
+CheckTheLogsDB.session = { action = "stop", timestamp = time() }
+envState = { inInstance = false, instanceType = "none", instanceName = "", instanceID = 0, realZone = "Tanaris" }
+fireEvent("PLAYER_ENTERING_WORLD", false, false)
+LoggingCombat(true) -- Simulate !ArchonLogger enabling combat logging first
+chatMessages = {}
+envState = { inInstance = true, instanceType = "party", instanceName = "Zul'Farrak", instanceID = 209, realZone = "Zul'Farrak" }
+fireEvent("ZONE_CHANGED_NEW_AREA")
+assertEq(CheckTheLogsDB.session.action, "start", "auto-log creates CheckTheLogs session even when LoggingCombat was already true")
+assertEq(CheckTheLogsDB.session.zone, "Zul'Farrak", "auto-log records instance zone")
+assert(#chatMessages == 1
+    and chatMessages[1]:find("|TInterface\\AddOns\\CheckTheLogs\\Media\\icon:0|t CheckTheLogs", 1, true)
+    and chatMessages[1]:find("Logging state changed to|r |cff56d364ACTIVE|r.", 1, true),
+    "auto-log prints icon + ACTIVE notice even if another logger enabled LoggingCombat first")
+
+chatMessages = {}
+fireEvent("ZONE_CHANGED_NEW_AREA")
+assertEq(#chatMessages, 0, "subsequent zone event inside the same active instance does not double-announce")
 
 print("OK: all CheckTheLogs addon instance tests passed")
