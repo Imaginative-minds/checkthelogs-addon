@@ -1631,7 +1631,7 @@ end
 ---------------------------------------------------------------------------
 local ACTIVE_SESSION_MAX_AGE = 6 * 3600
 
-local function isActiveSessionForInstance(sess, instName, instID)
+local function isSessionFresh(sess)
     if type(sess) ~= "table" or sess.action ~= "start" then return false end
     local now = time and time() or 0
     if now > 0 then
@@ -1639,6 +1639,17 @@ local function isActiveSessionForInstance(sess, instName, instID)
             return false
         end
     end
+    return true
+end
+
+local function markSessionStopped(sess)
+    sess.action = "stop"
+    sess.resumeAfterReload = false
+    sess.stoppedAt = time and time() or 0
+end
+
+local function isActiveSessionForInstance(sess, instName, instID)
+    if not isSessionFresh(sess) then return false end
     local player = UnitName and UnitName("player") or ""
     if type(sess.character) == "string" and sess.character ~= "" and player ~= "" and sess.character ~= player then
         return false
@@ -1657,7 +1668,7 @@ local lastInInstance = false
 local lastInstanceKey = nil
 local lastInstanceName = ""
 
-local function updateInstancePresence(isEnteringWorld, isReloadingUi)
+local function updateInstancePresence(isEnteringWorld, isReloadingUi, isInitialLogin)
     ensureDB()
     local sess = CheckTheLogsDB.session
     local resumed = false
@@ -1670,6 +1681,13 @@ local function updateInstancePresence(isEnteringWorld, isReloadingUi)
     end
 
     local inInst, instName, instID = getInstanceState()
+    if not resumed and type(sess) == "table" and sess.action == "start" and not sess.resumeAfterReload then
+        local active = LoggingCombat and LoggingCombat() or false
+        if not active and (not isSessionFresh(sess) or (not inInst and isInitialLogin)) then
+            markSessionStopped(sess)
+        end
+    end
+
     if not inInst then
         local wasInInstance = lastInInstance
         lastInInstance = false
@@ -1758,6 +1776,7 @@ end
 local evt = CreateFrame("Frame")
 evt:RegisterEvent("ADDON_LOADED")
 evt:RegisterEvent("PLAYER_ENTERING_WORLD")
+evt:RegisterEvent("PLAYER_LOGOUT")
 evt:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 evt:RegisterEvent("ENCOUNTER_START")
 evt:RegisterEvent("ENCOUNTER_END")
@@ -1770,9 +1789,19 @@ evt:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4)
         buildSettingsPage()
         refreshUI()
     elseif event == "PLAYER_ENTERING_WORLD" then
-        updateInstancePresence(true, arg2 and true or false)
+        updateInstancePresence(true, arg2 and true or false, arg1 and true or false)
+    elseif event == "PLAYER_LOGOUT" then
+        ensureDB()
+        local sess = CheckTheLogsDB.session
+        if type(sess) == "table" and sess.action == "start" and not sess.resumeAfterReload then
+            local inInst = getInstanceState()
+            local active = LoggingCombat and LoggingCombat() or false
+            if (not inInst) or (not active) or (not isSessionFresh(sess)) then
+                markSessionStopped(sess)
+            end
+        end
     elseif event == "ZONE_CHANGED_NEW_AREA" then
-        updateInstancePresence(false, false)
+        updateInstancePresence(false, false, false)
     elseif event == "ENCOUNTER_START" then
         captureEncounterSnapshot(arg1, "pull")
     elseif event == "ENCOUNTER_END" then
