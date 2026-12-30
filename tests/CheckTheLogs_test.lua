@@ -631,4 +631,41 @@ CheckTheLogsDB.session = {
 fireEvent("PLAYER_ENTERING_WORLD", false, false)
 assertEq(CheckTheLogsDB.session.action, "start", "fresh wipe run-back (isInitialLogin=false) preserves action=start even if LoggingCombat dropped")
 
+-- 26. With autoLogInstances = false and CheckTheLogs stopped, an external addon
+-- (e.g. !ArchonLogger) enabling LoggingCombat(true) shows EXT LOG instead of
+-- CheckTheLogs LIVE, does not overwrite stopped session metadata, and pill
+-- right-click does not kill the external logger's combat log.
+CheckTheLogsDB.autoLogInstances = false
+CheckTheLogsDB.session = {
+    id = "stopped-prev-1",
+    action = "stop",
+    title = "Old Raid",
+    zone = "Hyjal Summit",
+    instanceID = 534,
+    character = "Tester",
+    realm = "TestRealm",
+    timestamp = time() - 3600,
+    stoppedAt = time() - 1800,
+}
+envState = { inInstance = false, instanceType = "none", instanceName = "", instanceID = 0, realZone = "Searing Gorge" }
+fireEvent("PLAYER_ENTERING_WORLD", false, false)
+LoggingCombat(true) -- Simulate !ArchonLogger enabling combat logging on instance entry
+chatMessages = {}
+envState = { inInstance = true, instanceType = "party", instanceName = "Blackrock Spire", instanceID = 229, realZone = "Blackrock Spire" }
+fireEvent("PLAYER_ENTERING_WORLD", false, false)
+assertEq(CheckTheLogsDB.session.action, "stop", "external logger does not turn stopped session into start")
+assertEq(CheckTheLogsDB.session.title, "Old Raid", "external logger does not overwrite stopped session title")
+assertEq(CheckTheLogsDB.session.zone, "Hyjal Summit", "external logger does not overwrite stopped session zone")
+assertEq(pillText:GetText(), "|cfff2b84bEXT LOG|r  Blackrock Spire", "pill shows EXT LOG instead of CheckTheLogs LIVE")
+assertEq(#chatMessages, 0, "external logger does not emit CheckTheLogs ACTIVE chat message")
+pill._scripts.OnClick(pill, "RightButton")
+assertEq(LoggingCombat(), true, "right-clicking EXT LOG pill does not disable external addon combat log")
+
+-- Clicking /ctl quick claims the session in CheckTheLogs and switches pill to LIVE.
+chatMessages = {}
+SlashCmdList["CHECKTHELOGS"]("quick")
+assertEq(CheckTheLogsDB.session.action, "start", "/ctl quick claims session in CheckTheLogs")
+assertEq(pillText:GetText(), "|cff56d364LIVE|r  Blackrock Spire", "pill switches to LIVE once CheckTheLogs owns session")
+assert(#chatMessages == 1 and chatMessages[1]:find("ACTIVE", 1, true), "/ctl quick announces ACTIVE")
+
 print("OK: all CheckTheLogs addon instance tests passed")
